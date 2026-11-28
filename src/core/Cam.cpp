@@ -30,7 +30,14 @@ bool PrintDebugCode = false;
 int16 DebugCamMode;
 
 #ifdef FREE_CAM
+#ifdef ANDROID
+// Real free aim (the gun follows the camera / crosshair) only exists with this
+// on -- see CPlayerPed::ProcessControl. Off, aiming falls back to classic
+// auto-target. Still toggleable in Settings > Display > FreeCam.
+bool CCamera::bFreeCam = true;
+#else
 bool CCamera::bFreeCam = false;
+#endif
 int nPreviousMode = -1;
 #endif
 

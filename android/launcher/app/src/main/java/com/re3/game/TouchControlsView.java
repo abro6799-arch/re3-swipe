@@ -1,6 +1,9 @@
 package com.re3.game;
 
+import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -13,10 +16,18 @@ import android.graphics.RectF;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.view.DisplayCutout;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 /**
  * On-screen virtual gamepad, drawn directly over the SDL surface.
@@ -34,6 +45,11 @@ import android.view.WindowInsets;
  *   mechanic (that's a Vice City thing), so unlike reVC there's no "TEL"
  *   button here.
  *
+ * There is no right stick: any finger that lands on empty screen (not on a
+ * button, not on the left stick) is a swipe-to-look/aim finger. Its movement
+ * is sent as per-frame deltas (nativeAddLook), so the view turns as far as you
+ * swipe and stops when you stop.
+ *
  * The frontend menu is entirely D-Pad + Cross/Circle + Start driven (no
  * mouse), so the layout adapts to what nativeGetGameContext() reports:
  * menu, on foot, or in a vehicle.
@@ -42,6 +58,8 @@ public class TouchControlsView extends View {
 
     private static native void nativeSetStick(int stick, float x, float y);
     private static native void nativeSetButton(int button, boolean pressed);
+    private static native void nativeAddLook(float dx, float dy);
+    private static native void nativeCheatChar(int c);
     private static native void nativeSetMenuMouse(float x, float y, boolean down);
     private static native void nativeSkipCutscene();
     private static native int nativeGetGameContext(); // 0 = menu, 1 = on foot, 2 = in vehicle
@@ -66,6 +84,9 @@ public class TouchControlsView extends View {
     private static final int BTN_DPAD_DOWN = 13;
     private static final int BTN_DPAD_LEFT = 14;
     private static final int BTN_DPAD_RIGHT = 15;
+    // UI-only: opens the on-screen keyboard to type cheat codes. Never sent to
+    // the game as a pad button (see setPressed/handleUp).
+    private static final int BTN_KEYBOARD = 16;
 
     private static final int CONTEXT_MENU = 0;
     private static final int CONTEXT_ON_FOOT = 1;
@@ -76,6 +97,32 @@ public class TouchControlsView extends View {
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
+    // Swipe-to-look tuning. A finger movement is converted to a fraction of
+    // the screen's short side and multiplied by this, giving "mouse counts"
+    // that the game treats like real mouse movement (so the in-game mouse
+    // sensitivity slider scales it too). At the game's default sensitivity
+    // 500 is roughly half a turn (~180 degrees) for a swipe the height of the
+    // screen. Raise for a faster camera, lower for a slower/more precise one.
+    private static final float LOOK_SENSITIVITY = 500f;
+
+    // On foot, the game's vertical mouse gain is ~2x its horizontal one, which
+    // makes up/down feel twice as touchy as left/right for the same swipe
+    // distance. This evens them out. 1.0 = the game's raw ratio.
+    private static final float LOOK_VERTICAL_SCALE = 0.55f;
+
+    // On foot the game's mouse input treats "mouse down" as "look up", which is
+    // the opposite of what a swipe should do. true = swipe up looks up, swipe
+    // down looks down. Set to false if you prefer flight-stick style.
+    private static final boolean LOOK_SWIPE_UP_LOOKS_UP = true;
+
+    // While aiming (APUNTAR/R1 or DISPARAR/fire held, on foot) the camera slows
+    // down by this factor for fine adjustments. 1.0 = no slowdown.
+    private static final float AIM_SENSITIVITY_SCALE = 0.7f;
+
+    // The finger currently swiping to look/aim, and where it was last seen.
+    private int lookPointerId = -1;
+    private float lookLastX, lookLastY;
+
     private static final class Stick {
         final int id;
         final String prefKey; // "L" / "R" -- stable identity for saved layout customization
@@ -85,17 +132,6 @@ public class TouchControlsView extends View {
         PointF knob = new PointF();
         int pointerId = -1;
         boolean visible = true;
-
-        // Camera stick only: a "floating" look pad instead of a fixed-center
-        // joystick -- a finger placed *anywhere* in a wide zone spawns the
-        // stick right there (mobile-style camera drag, e.g. Free Fire/PUBG
-        // Mobile), instead of requiring you to precisely find the small
-        // resting circle. Deflection from that point still behaves exactly
-        // like a normal analog stick (proportional, clamped, held = keeps
-        // turning), just anchored wherever the drag started.
-        boolean isLookPad = false;
-        RectF grabZone = new RectF(); // where a finger may land to grab this pad
-        PointF dragOrigin = new PointF(); // this drag's floating center, set on touch-down
 
         Stick(int id, String prefKey) {
             this.id = id;
@@ -120,10 +156,10 @@ public class TouchControlsView extends View {
     }
 
     private final Stick leftStick = new Stick(STICK_LEFT, "L");
+    // No longer a visible/touchable joystick: kept only as a layout anchor so
+    // the face buttons (which are positioned relative to where the right stick
+    // used to be) stay exactly where they were.
     private final Stick rightStick = new Stick(STICK_RIGHT, "R");
-    {
-        rightStick.isLookPad = true;
-    }
 
     // A finger that landed on empty menu space (not on the D-Pad/OK/Atras/
     // Start) acts as a direct pointer: menus support real mouse hover/click
@@ -148,6 +184,7 @@ public class TouchControlsView extends View {
             new Button(BTN_DPAD_DOWN, "↓"),
             new Button(BTN_DPAD_LEFT, "←"),
             new Button(BTN_DPAD_RIGHT, "→"),
+            new Button(BTN_KEYBOARD, "KEY"),
     };
 
     private int width, height;
@@ -223,7 +260,7 @@ public class TouchControlsView extends View {
     // just points at whichever of these applies for the current context.
     // No phone icon: GTA III has no cellphone mechanic (that's a VC thing).
     private final Bitmap icRun, icJump, icShoot, icEnterVehicle, icExitVehicle,
-            icAim, icCamera, icAccelerate, icBrake, icHandbrake, icRadio, icHorn;
+            icAim, icCamera, icAccelerate, icBrake, icHandbrake, icRadio, icHorn, icKeyboard;
 
     private Bitmap loadIcon(Context context, int resId) {
         return BitmapFactory.decodeResource(context.getResources(), resId);
@@ -240,6 +277,7 @@ public class TouchControlsView extends View {
         icExitVehicle = loadIcon(context, R.drawable.ic_exit_vehicle);
         icAim = loadIcon(context, R.drawable.ic_aim);
         icCamera = loadIcon(context, R.drawable.ic_camera);
+        icKeyboard = loadIcon(context, R.drawable.ic_keyboard);
         icAccelerate = loadIcon(context, R.drawable.ic_accelerate);
         icBrake = loadIcon(context, R.drawable.ic_brake);
         icHandbrake = loadIcon(context, R.drawable.ic_handbrake);
@@ -332,13 +370,6 @@ public class TouchControlsView extends View {
         rightStick.knobRadius = baseRadius * 0.45f;
         rightStick.center.set(areaRight - margin - baseRadius, areaBottom - margin - baseRadius);
         applyStickCustomization(rightStick);
-        // Grab zone for the look pad: the whole right half of the screen, not
-        // just the small visual circle -- a finger can land anywhere there to
-        // start dragging. Buttons still win ties (checked first in
-        // handleDown), so this doesn't steal taps meant for them.
-        float midX = (areaLeft + areaRight) / 2f;
-        rightStick.grabZone.set(midX, areaTop, areaRight, areaBottom);
-
         baseLabelSize = baseRadius * 0.3f;
         labelPaint.setTextSize(baseLabelSize);
 
@@ -430,7 +461,7 @@ public class TouchControlsView extends View {
 
     private void layoutOnFoot(float margin, float baseRadius) {
         leftStick.visible = true;
-        rightStick.visible = true;
+        rightStick.visible = false; // swipe-to-look: whole screen, nothing to draw
 
         b(BTN_CROSS).label = "CORRER";
         b(BTN_CROSS).icon = icRun;
@@ -487,6 +518,11 @@ public class TouchControlsView extends View {
         b(BTN_SELECT).label = "VISTA";
         b(BTN_SELECT).icon = icCamera;
 
+        // Cheat keyboard, right next to the camera button, same size.
+        placeCircle(BTN_KEYBOARD, camCx + camR * 2f + margin * 0.5f, areaTop + margin + camR, camR);
+        b(BTN_KEYBOARD).label = "KEY";
+        b(BTN_KEYBOARD).icon = icKeyboard;
+
         // Start (pause), top-right corner.
         placeRect(BTN_START, areaRight - margin - baseRadius * 0.7f, areaTop + margin, areaRight - margin, areaTop + margin + baseRadius * 0.35f);
         b(BTN_START).label = "≡";
@@ -494,7 +530,7 @@ public class TouchControlsView extends View {
 
     private void layoutVehicle(float margin, float baseRadius) {
         leftStick.visible = true;  // steering
-        rightStick.visible = true; // camera
+        rightStick.visible = false; // camera = swipe anywhere on screen
 
         // Big gas/brake pedals, stacked to the right of the right stick area,
         // large enough to hit reliably without looking.
@@ -557,6 +593,10 @@ public class TouchControlsView extends View {
         placeCircle(BTN_SELECT, camCx, areaTop + margin + camR, camR);
         b(BTN_SELECT).label = "VISTA";
         b(BTN_SELECT).icon = icCamera;
+
+        placeCircle(BTN_KEYBOARD, camCx + camR * 2f + margin * 0.5f, areaTop + margin + camR, camR);
+        b(BTN_KEYBOARD).label = "KEY";
+        b(BTN_KEYBOARD).icon = icKeyboard;
 
         // Start (pause) -- was never placed in this context at all, so there
         // was simply no way to pause while driving. Same top-right spot as
@@ -801,10 +841,7 @@ public class TouchControlsView extends View {
 
     private void drawStick(Canvas canvas, Stick s) {
         boolean active = s.pointerId != -1;
-        // A look pad's base "appears" where the drag started while active,
-        // instead of always sitting at its resting spot -- that resting
-        // circle is just a hint of where to put your thumb.
-        PointF base = (s.isLookPad && active) ? s.dragOrigin : s.center;
+        PointF base = s.center;
 
         fillPaint.setAlpha(50);
         canvas.drawCircle(base.x, base.y, s.baseRadius, fillPaint);
@@ -909,7 +946,7 @@ public class TouchControlsView extends View {
         for (Button btn : buttons) {
             if (btn.visible && btn.pointerId == -1 && btn.hitRect.contains(x, y)) {
                 btn.pointerId = pointerId;
-                setPressed(btn, true);
+                setPressed(btn, isToggleButton(btn) ? !btn.pressed : true);
                 if (currentContext == CONTEXT_CUTSCENE && btn.id == BTN_CROSS) {
                     // Skip is a one-shot action -- call it directly instead of
                     // relying on a synthesized Cross press making it through
@@ -925,13 +962,11 @@ public class TouchControlsView extends View {
             updateStick(leftStick, x, y);
             return;
         }
-        if (rightStick.visible && rightStick.pointerId == -1 && within(rightStick, x, y)) {
-            rightStick.pointerId = pointerId;
-            if (rightStick.isLookPad) {
-                beginLookPad(rightStick, x, y);
-            } else {
-                updateStick(rightStick, x, y);
-            }
+        // Anything else in gameplay is the swipe-to-look/aim pad: whole screen.
+        if ((currentContext == CONTEXT_ON_FOOT || currentContext == CONTEXT_VEHICLE) && lookPointerId == -1) {
+            lookPointerId = pointerId;
+            lookLastX = x;
+            lookLastY = y;
             return;
         }
         if (currentContext == CONTEXT_MENU && menuMousePointerId == -1) {
@@ -958,8 +993,20 @@ public class TouchControlsView extends View {
         }
         if (leftStick.pointerId == pointerId) {
             updateStick(leftStick, x, y);
-        } else if (rightStick.pointerId == pointerId) {
-            updateStick(rightStick, x, y);
+        } else if (lookPointerId == pointerId) {
+            float ref = Math.min(width, height);
+            if (ref > 0f) {
+                float scale = LOOK_SENSITIVITY / ref;
+                float vScale = 1f;
+                if (currentContext == CONTEXT_ON_FOOT) {
+                    vScale = LOOK_SWIPE_UP_LOOKS_UP ? -LOOK_VERTICAL_SCALE : LOOK_VERTICAL_SCALE;
+                    if (b(BTN_R1).pressed || b(BTN_CIRCLE).pressed) scale *= AIM_SENSITIVITY_SCALE;
+                }
+                nativeAddLook((x - lookLastX) * scale,
+                              (y - lookLastY) * scale * vScale);
+            }
+            lookLastX = x;
+            lookLastY = y;
         } else if (menuMousePointerId == pointerId) {
             nativeSetMenuMouse(x, y, true);
         }
@@ -975,21 +1022,117 @@ public class TouchControlsView extends View {
             leftStick.knob.set(leftStick.center.x, leftStick.center.y);
             nativeSetStick(STICK_LEFT, 0f, 0f);
         }
-        if (rightStick.pointerId == pointerId) {
-            rightStick.pointerId = -1;
-            rightStick.knob.set(rightStick.center.x, rightStick.center.y);
-            nativeSetStick(STICK_RIGHT, 0f, 0f);
+        if (lookPointerId == pointerId) {
+            lookPointerId = -1;
         }
+        boolean openCheatBox = false;
         for (Button btn : buttons) {
             if (btn.pointerId == pointerId) {
                 btn.pointerId = -1;
-                setPressed(btn, false);
+                if (!isToggleButton(btn))
+                    setPressed(btn, false);
+                if (btn.id == BTN_KEYBOARD && btn.visible && !editMode)
+                    openCheatBox = true;
             }
         }
         if (menuMousePointerId == pointerId) {
             menuMousePointerId = -1;
             nativeSetMenuMouse(0f, 0f, false);
         }
+        if (openCheatBox)
+            showCheatDialog();
+    }
+
+    private AlertDialog cheatDialog;
+
+    // The crosshair button (APUNTAR) is a toggle on foot: tap once to start
+    // aiming, tap again to stop, instead of having to hold it. In a vehicle the
+    // same button is the handbrake and stays hold-to-use.
+    private static final boolean AIM_BUTTON_IS_TOGGLE = true;
+
+    private boolean isToggleButton(Button btn) {
+        return AIM_BUTTON_IS_TOGGLE && btn.id == BTN_R1 && currentContext == CONTEXT_ON_FOOT;
+    }
+
+    /**
+     * Opens Android's on-screen keyboard in a small box. The letters typed are
+     * fed, in order, to the game's own cheat matcher -- the same one the PC
+     * keyboard uses -- so any cheat code works exactly as it would on PC.
+     */
+    private void showCheatDialog() {
+        final Context ctx = getContext();
+        if (!(ctx instanceof Activity) || ((Activity) ctx).isFinishing())
+            return;
+        if (cheatDialog != null && cheatDialog.isShowing())
+            return;
+
+        final float dp = getResources().getDisplayMetrics().density;
+
+        final EditText input = new EditText(ctx);
+        input.setHint("Escribe el truco");
+        input.setSingleLine(true);
+        // Plain upper-case text: no suggestions, no autocorrect, and no
+        // full-screen keyboard that would hide the box in landscape.
+        input.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        input.setImeOptions(EditorInfo.IME_ACTION_DONE
+                | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        input.setFilters(new InputFilter[]{new InputFilter.AllCaps(), new InputFilter.LengthFilter(40)});
+
+        LinearLayout box = new LinearLayout(ctx);
+        int pad = (int) (20 * dp);
+        box.setPadding(pad, (int) (8 * dp), pad, 0);
+        box.addView(input, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final AlertDialog dlg = new AlertDialog.Builder(ctx)
+                .setTitle("Trucos")
+                .setView(box)
+                .setPositiveButton("ACTIVAR", null)
+                .setNegativeButton("CANCELAR", null)
+                .create();
+
+        final Runnable submit = new Runnable() {
+            @Override
+            public void run() {
+                String code = input.getText().toString();
+                for (int i = 0; i < code.length(); i++)
+                    nativeCheatChar(code.charAt(i));
+                dlg.dismiss();
+            }
+        };
+
+        input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                        && event.getAction() == KeyEvent.ACTION_DOWN;
+                if (actionId == EditorInfo.IME_ACTION_DONE || enter) {
+                    submit.run();
+                    return true;
+                }
+                return false;
+            }
+        });
+
+        cheatDialog = dlg;
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        dlg.show();
+        // Set after show() so the dialog stays open on its own terms and the
+        // ACTIVAR button runs the same path as the keyboard's Done key.
+        dlg.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                submit.run();
+            }
+        });
+        input.requestFocus();
     }
 
     /** Called on a context switch so nothing is left "stuck" pressed from the old layout. */
@@ -999,11 +1142,7 @@ public class TouchControlsView extends View {
             leftStick.knob.set(leftStick.center.x, leftStick.center.y);
             nativeSetStick(STICK_LEFT, 0f, 0f);
         }
-        if (rightStick.pointerId != -1) {
-            rightStick.pointerId = -1;
-            rightStick.knob.set(rightStick.center.x, rightStick.center.y);
-            nativeSetStick(STICK_RIGHT, 0f, 0f);
-        }
+        lookPointerId = -1;
         for (Button btn : buttons) {
             if (btn.pointerId != -1 || btn.pressed) {
                 btn.pointerId = -1;
@@ -1018,28 +1157,20 @@ public class TouchControlsView extends View {
 
     private void setPressed(Button btn, boolean pressed) {
         btn.pressed = pressed;
+        if (btn.id == BTN_KEYBOARD)
+            return; // UI-only: handled in handleUp, never a gamepad button
         nativeSetButton(btn.id, pressed);
     }
 
     private boolean within(Stick s, float x, float y) {
-        if (s.isLookPad) {
-            return s.grabZone.contains(x, y);
-        }
         float dx = x - s.center.x;
         float dy = y - s.center.y;
         float r = s.baseRadius * 1.25f; // generous, but buttons above now win ties anyway (see handleDown)
         return dx * dx + dy * dy <= r * r;
     }
 
-    /** Look pads only: called once, on touch-down, to spawn the floating stick at the touch point. */
-    private void beginLookPad(Stick s, float x, float y) {
-        s.dragOrigin.set(x, y);
-        s.knob.set(x, y);
-        nativeSetStick(s.id, 0f, 0f);
-    }
-
     private void updateStick(Stick s, float x, float y) {
-        PointF origin = s.isLookPad ? s.dragOrigin : s.center;
+        PointF origin = s.center;
         float dx = x - origin.x;
         float dy = y - origin.y;
         float dist = (float) Math.sqrt(dx * dx + dy * dy);

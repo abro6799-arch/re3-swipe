@@ -155,7 +155,11 @@ void RestoreDefDisplay(int8 action) {
 		CMenuManager::m_PrefsCutsceneBorders = true;
 	#endif
 	#ifdef FREE_CAM
+	#ifdef ANDROID
+		TheCamera.bFreeCam = true;
+	#else
 		TheCamera.bFreeCam = false;
+	#endif
 	#endif
 	#ifdef PED_CAR_DENSITY_SLIDERS
 		CIniFile::LoadIniFile();

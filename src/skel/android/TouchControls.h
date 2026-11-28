@@ -50,6 +50,25 @@ struct TouchPadState
 
 extern TouchPadState g_TouchState;
 
+// Swipe-to-look. The Java side adds finger movement as it happens, already
+// converted to "mouse counts" (see LOOK_SENSITIVITY in TouchControlsView.java);
+// the game thread drains the total since its last frame once per frame.
+// +X = swipe right, +Y = swipe down (same as a real mouse).
+//
+// On foot the result comes back as mouse deltas: the game's own mouse camera
+// and free-aim code take per-frame deltas directly, which is frame-rate
+// independent and has none of the dead zones the stick path applies
+// (LookAroundLeftRight/UpDown ignore small stick values entirely).
+// In a vehicle the camera reads the raw right stick, so it comes back as a
+// -1..1 stick deflection instead. Whichever one doesn't apply is zero.
+void TouchGetLook(float &mouseX, float &mouseY, float &stickX, float &stickY);
+
+// Cheat codes typed on the on-screen keyboard (see the KEY button in
+// TouchControlsView.java). Java queues letters from the UI thread; the game
+// thread feeds them to the same cheat matcher the PC keyboard uses, once per
+// frame.
+void TouchProcessCheatQueue(void);
+
 #endif
 
 #endif //RE3_TOUCHCONTROLS_H

@@ -1938,6 +1938,8 @@ enum {
 // menus, ...) picks it up for free -- no separate action mapping needed.
 void CaptureTouchPad(RwInt32 padID)
 {
+    TouchProcessCheatQueue();
+
     if (ControlsManager.m_bFirstCapture == false) {
         memcpy(&ControlsManager.m_OldState, &ControlsManager.m_NewState, sizeof(ControlsManager.m_NewState));
     } else {
@@ -1978,10 +1980,33 @@ void CaptureTouchPad(RwInt32 padID)
     if (Abs(g_TouchState.leftY) > 0.3f)
         pad->PCTempJoyState.LeftStickY = (int32)(g_TouchState.leftY * 128.0f);
 
-    if (Abs(g_TouchState.rightX) > 0.3f)
+    // Camera / aim: there is no right joystick any more -- the whole screen is a
+    // swipe pad. What arrives here is how far the finger moved since the previous
+    // frame (not a held deflection), so the view turns exactly as far as you swipe
+    // and stops when the finger stops.
+    float mouseX, mouseY, lookX, lookY;
+    TouchGetLook(mouseX, mouseY, lookX, lookY);
+
+    // On foot: feed the swipe in as mouse movement. The game's mouse camera and
+    // free aim consume per-frame deltas directly (and scale them by the in-game
+    // mouse sensitivity slider), so a swipe turns the view exactly as far as the
+    // finger moved at any frame rate, with no stick dead zones. This must be
+    // assigned every frame, zero included: UpdateMouse() bails out early without
+    // a real mouse and would leave last frame's delta in place.
+    CPad::NewMouseControllerState.x = mouseX;
+    CPad::NewMouseControllerState.y = mouseY;
+
+    // In a vehicle the camera reads the raw right stick instead.
+    if (lookX != 0.0f)
+        pad->PCTempJoyState.RightStickX = (int32)(lookX * 128.0f);
+    if (lookY != 0.0f)
+        pad->PCTempJoyState.RightStickY = (int32)(lookY * 128.0f);
+
+    // Legacy path, still honored if anything ever calls nativeSetStick(1, ...).
+    if (lookX == 0.0f && Abs(g_TouchState.rightX) > 0.3f)
         pad->PCTempJoyState.RightStickX = (int32)(g_TouchState.rightX * 128.0f);
 
-    if (Abs(g_TouchState.rightY) > 0.3f)
+    if (lookY == 0.0f && Abs(g_TouchState.rightY) > 0.3f)
         pad->PCTempJoyState.RightStickY = (int32)(g_TouchState.rightY * 128.0f);
 
     // Frontend menus support real mouse hover/click (see cursorCB() above for
