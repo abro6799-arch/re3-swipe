@@ -43,7 +43,7 @@ import android.widget.TextView;
  *   L1 = center camera behind player (on foot) / radio (vehicle),
  *   L2/R2 = cycle weapon or look left/right, Select = change camera view,
  *   L3 = horn, D-Pad = frontend navigation. GTA III has no cellphone
- *   mechanic (that's a Vice City thing), so unlike reVC there's no "TEL"
+ *   mechanic (that's a Vice City thing), so unlike reVC there's no "PHONE"
  *   button here.
  *
  * There is no right stick: any finger that lands on empty screen (not on a
@@ -432,7 +432,7 @@ public class TouchControlsView extends View {
         float w = width * 0.2f;
         float h = height * 0.09f;
         placeRect(BTN_CROSS, areaRight - w - width * 0.04f, areaBottom - h - height * 0.05f, areaRight - width * 0.04f, areaBottom - height * 0.05f);
-        b(BTN_CROSS).label = "SALTAR";
+        b(BTN_CROSS).label = "JUMP";
     }
 
     /** Frontend menus are D-Pad + confirm/cancel + Start driven -- no mouse, no sticks. */
@@ -465,20 +465,20 @@ public class TouchControlsView extends View {
         placeRect(BTN_START, midX - baseRadius * 0.6f, areaTop + margin, midX + baseRadius * 0.6f, areaTop + margin + baseRadius * 0.5f);
 
         b(BTN_CROSS).label = "OK";
-        b(BTN_TRIANGLE).label = "ATRAS";
+        b(BTN_TRIANGLE).label = "BACK";
     }
 
     private void layoutOnFoot(float margin, float baseRadius) {
         leftStick.visible = true;
         rightStick.visible = false; // swipe-to-look: whole screen, nothing to draw
 
-        b(BTN_CROSS).label = "CORRER";
+        b(BTN_CROSS).label = "RUN";
         b(BTN_CROSS).icon = icRun;
-        b(BTN_SQUARE).label = "SALTAR";
+        b(BTN_SQUARE).label = "JUMP";
         b(BTN_SQUARE).icon = icJump;
-        b(BTN_CIRCLE).label = "DISPARAR";
+        b(BTN_CIRCLE).label = "FIRE";
         b(BTN_CIRCLE).icon = icShoot;
-        b(BTN_TRIANGLE).label = "SUBIR";
+        b(BTN_TRIANGLE).label = "ENTER";
         b(BTN_TRIANGLE).icon = icEnterVehicle;
 
         // Face buttons, diamond above the right stick.
@@ -504,7 +504,7 @@ public class TouchControlsView extends View {
 
         b(BTN_L1).label = "CAM"; // PED_CENTER_CAMERA_BEHIND_PLAYER, not a phone -- III has none
         b(BTN_L1).icon = icCamera;
-        b(BTN_R1).label = "APUNTAR";
+        b(BTN_R1).label = "AIM";
         b(BTN_R1).icon = icAim;
 
         // Look behind (R3 -- CPad::GetLookBehindForPed() reads RightShock,
@@ -515,7 +515,7 @@ public class TouchControlsView extends View {
         // CRunningScript::GetPadState) for their own custom prompts --
         // e.g. a yes/no choice -- would be just as stuck.
         placeCircle(BTN_R3, faceCx, faceCy - spread - btnR * 1.9f, shR);
-        b(BTN_R3).label = "MIRAR\nATRÁS";
+        b(BTN_R3).label = "LOOK\nBEHIND";
 
         // Select (camera view), top area but clear of the radar (top-left,
         // see RADAR_LEFT/TOP/WIDTH/HEIGHT in Radar.h -- roughly the left 21%
@@ -524,7 +524,7 @@ public class TouchControlsView extends View {
         float camR = baseRadius * 0.32f;
         float camCx = Math.max(areaLeft + margin + camR, areaLeft + (areaRight - areaLeft) * 0.24f);
         placeCircle(BTN_SELECT, camCx, areaTop + margin + camR, camR);
-        b(BTN_SELECT).label = "VISTA";
+        b(BTN_SELECT).label = "VIEW";
         b(BTN_SELECT).icon = icCamera;
 
         // Cheat keyboard, right next to the camera button, same size.
@@ -553,7 +553,7 @@ public class TouchControlsView extends View {
         placeRect(BTN_SQUARE, gasLeft - pedalGap - pedalW, areaBottom - margin - pedalH, gasLeft - pedalGap, areaBottom - margin);
         b(BTN_CROSS).label = "GAS";
         b(BTN_CROSS).icon = icAccelerate;
-        b(BTN_SQUARE).label = "FRENO";
+        b(BTN_SQUARE).label = "BRAKE";
         b(BTN_SQUARE).icon = icBrake;
 
         float btnR = baseRadius * 0.32f;
@@ -561,9 +561,9 @@ public class TouchControlsView extends View {
         float faceCy = rightStick.center.y - baseRadius * 2.1f;
         placeCircle(BTN_TRIANGLE, faceCx, faceCy - btnR * 1.6f, btnR);
         placeCircle(BTN_CIRCLE, faceCx, faceCy + btnR * 1.6f, btnR);
-        b(BTN_TRIANGLE).label = "SALIR";
+        b(BTN_TRIANGLE).label = "EXIT";
         b(BTN_TRIANGLE).icon = icExitVehicle;
-        b(BTN_CIRCLE).label = "DISPARAR";
+        b(BTN_CIRCLE).label = "FIRE";
         b(BTN_CIRCLE).icon = icShoot;
 
         float shR = baseRadius * 0.3f;
@@ -572,7 +572,7 @@ public class TouchControlsView extends View {
         placeCircle(BTN_R1, leftStick.center.x + shR * 1.2f, rowY, shR);
         b(BTN_L1).label = "RADIO";
         b(BTN_L1).icon = icRadio;
-        b(BTN_R1).label = "FRENO\nMANO";
+        b(BTN_R1).label = "HAND\nBRAKE";
         b(BTN_R1).icon = icHandbrake;
 
         // Drive-by (L2/R2 -- CPad::GetLookLeft()/GetLookRight(), read
@@ -583,11 +583,11 @@ public class TouchControlsView extends View {
         float shGap = shR * 2.5f;
         placeCircle(BTN_L2, leftStick.center.x - shGap * 1.5f, rowY, shR);
         placeCircle(BTN_R2, leftStick.center.x + shGap * 1.5f, rowY, shR);
-        b(BTN_L2).label = "DISPARAR\nIZQ.";
-        b(BTN_R2).label = "DISPARAR\nDER.";
+        b(BTN_L2).label = "FIRE\nLEFT";
+        b(BTN_R2).label = "FIRE\nRIGHT";
 
         placeCircle(BTN_L3, leftStick.center.x, rowY - shR * 2.2f, shR);
-        b(BTN_L3).label = "BOCINA";
+        b(BTN_L3).label = "HORN";
         b(BTN_L3).icon = icHorn;
 
         // Sub-missions (R3 -- also CPad::GetLookBehindForPed()'s button on
@@ -598,12 +598,12 @@ public class TouchControlsView extends View {
         // (needed for 100%). Was only ever placed on foot, never here, so
         // there was no way to start any of them by touch.
         placeCircle(BTN_R3, faceCx, faceCy - btnR * 1.6f - shR * 2.2f, shR);
-        b(BTN_R3).label = "MISIÓN\nEXTRA";
+        b(BTN_R3).label = "EXTRA\nMISSION";
 
         float camR = baseRadius * 0.32f;
         float camCx = Math.max(areaLeft + margin + camR, areaLeft + (areaRight - areaLeft) * 0.24f);
         placeCircle(BTN_SELECT, camCx, areaTop + margin + camR, camR);
-        b(BTN_SELECT).label = "VISTA";
+        b(BTN_SELECT).label = "VIEW";
         b(BTN_SELECT).icon = icCamera;
 
         placeCircle(BTN_KEYBOARD, camCx + camR * 2f + margin * 0.5f, areaTop + margin + camR, camR);
@@ -618,9 +618,9 @@ public class TouchControlsView extends View {
             float arrowOff = arrowR * 1.15f;
             placeCircle(BTN_STEER_LEFT, leftStick.center.x - arrowOff, leftStick.center.y, arrowR);
             placeCircle(BTN_STEER_RIGHT, leftStick.center.x + arrowOff, leftStick.center.y, arrowR);
-            b(BTN_STEER_LEFT).label = "IZQ.";
+            b(BTN_STEER_LEFT).label = "LEFT";
             b(BTN_STEER_LEFT).icon = icSteerLeft;
-            b(BTN_STEER_RIGHT).label = "DER.";
+            b(BTN_STEER_RIGHT).label = "RIGHT";
             b(BTN_STEER_RIGHT).icon = icSteerRight;
         }
 
@@ -811,7 +811,7 @@ public class TouchControlsView extends View {
         fillPaint.setAlpha(editMode ? 160 : 90);
         canvas.drawRoundRect(editToggleRect, 10f, 10f, fillPaint);
         canvas.drawRoundRect(editToggleRect, 10f, 10f, strokePaint);
-        drawFittedLabel(canvas, editMode ? "LISTO" : "⚙", editToggleRect.centerX(), editToggleRect.centerY(),
+        drawFittedLabel(canvas, editMode ? "DONE" : "⚙", editToggleRect.centerX(), editToggleRect.centerY(),
                 editToggleRect.width() - 8f, baseLabelSize * 0.8f);
 
         if (!editMode) return;
@@ -835,7 +835,7 @@ public class TouchControlsView extends View {
     /**
      * Draws (possibly multi-line, via "\n") text centered at (cx, cy), shrinking
      * the font until every line fits within maxWidth -- long words like
-     * "DISPARAR" or "APUNTAR" would otherwise spill out of a small button and
+     * "FIRE" or "AIM" would otherwise spill out of a small button and
      * overlap its neighbors.
      */
     private void drawFittedLabel(Canvas canvas, String label, float cx, float cy, float maxWidth, float startSize) {
@@ -1095,7 +1095,7 @@ public class TouchControlsView extends View {
         final float dp = getResources().getDisplayMetrics().density;
 
         final EditText input = new EditText(ctx);
-        input.setHint("Escribe el truco");
+        input.setHint("Type the cheat code");
         input.setSingleLine(true);
         // Plain upper-case text: no suggestions, no autocorrect, and no
         // full-screen keyboard that would hide the box in landscape.
@@ -1115,10 +1115,10 @@ public class TouchControlsView extends View {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         final AlertDialog dlg = new AlertDialog.Builder(ctx)
-                .setTitle("Trucos")
+                .setTitle("Cheats")
                 .setView(box)
-                .setPositiveButton("ACTIVAR", null)
-                .setNegativeButton("CANCELAR", null)
+                .setPositiveButton("ACTIVATE", null)
+                .setNegativeButton("CANCEL", null)
                 .create();
 
         final Runnable submit = new Runnable() {
